@@ -152,18 +152,23 @@ final class SessionLink {
         set { lock.lock(); current = newValue; inputs = waitingInputs; lock.unlock() }
     }
 
+    enum Sent: String { case onConnection = "handed to the connection", kept = "kept behind a hand-over", dropped = "dropped: no connection" }
+
     /// One message to the Mac: on the session's connection, or kept, in order, while a fence or a
     /// hold stands.
-    func send(_ data: Data) {
+    @discardableResult
+    func send(_ data: Data) -> Sent {
         lock.lock(); defer { lock.unlock() }
         if Self.isInput(data) { lastInput = ProcessInfo.processInfo.systemUptime }
         if !fences.isEmpty || holding != nil {
             waiting.append(data)
             if Self.isInput(data) { inputs += 1 }
-            return
+            return .kept
         }
-        if let c = current { handLocked(data, .first, to: c) }
-        if current != nil, Self.isInput(data) { inputs += 1 }
+        guard let current else { return .dropped }
+        handLocked(data, .first, to: current)
+        if Self.isInput(data) { inputs += 1 }
+        return .onConnection
     }
 
     /// A message of a file transfer (kind 34 or 49) to the Mac on `c`, the connection its transfer was
