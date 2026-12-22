@@ -135,6 +135,8 @@ public enum StreamMessageKind: UInt8 {
     case fileTransfer = 49   // both ways: JSON FileTransfer — a transfer's offer, answer, acknowledgements, each
                              // file's SHA-256, its result, a cancel, and a device's pick of the Mac's files; only
                              // where kind 34 may go (FilePolicy)
+    // This fork's own, far from upstream's numbers.
+    case approvePrompt = 240 // device → host: JSON ApprovePrompt — Face ID passed for the 1Password prompt shown
     case unknown = 255       // never sent: what parseHeader yields for a kind this build does not know
 }
 

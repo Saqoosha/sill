@@ -124,6 +124,11 @@ MUTANTS = [
     ("tap: forget nothing", "mutating func forget(_ device: Device) { held.removeAll { $0.device == device } }", "mutating func forget(_ device: Device) { }"),
     ("tap: down is the lift", ".press(down: tap.point, up: point)", ".press(down: point, up: point)"),
     ("tap: up is the down", ".press(down: tap.point, up: point)", ".press(down: tap.point, up: tap.point)"),
+    ("FaceID: password field ignored", '$0.role == "AXTextField"', '$0.role == "never"'),
+    ("FaceID: any button", ' && elements[$0].title == "Authorize"', ''),
+    ("FaceID: any role", 'elements[$0].role == "AXButton" && ', ''),
+    ("FaceID: first of two", 'guard buttons.count == 1 else', 'guard buttons.count >= 1 else'),
+    ("FaceID: disabled pressed", 'elements[buttons[0]].enabled ?', 'true ?'),
 ]
 caught = 0
 for name, old, new in MUTANTS:

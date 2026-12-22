@@ -53,6 +53,58 @@ enum PromptPress {
         queue.async { search(id, at: down, releasedAt: up, tappedAt: tappedAt, stillAllowed: stillAllowed) }
     }
 
+    /// Presses the prompt's Authorize button for a person who passed Face ID on the device.
+    static func approve(_ id: CGWindowID, askedAt: TimeInterval, stillAllowed: @escaping @MainActor () -> Bool) {
+        queue.async {
+            guard AXIsProcessTrusted() else { print("1Password mode: Face ID pressed nothing: no Accessibility permission."); return }
+            guard let prompt = onlyPrompt(id) else { print("1Password mode: Face ID pressed nothing: no single live prompt."); return }
+            let app = application(prompt.pid)
+            let end = ProcessInfo.processInfo.systemUptime + searchTime
+            var why = "no answer"
+            while ProcessInfo.processInfo.systemUptime < end {
+                if let window = axWindow(of: app, frame: prompt.frame), let all = elements(in: window, until: end) {
+                    switch CatalogWindows.approval(all.map(\.said)) {
+                    case .press(let i):
+                        Task { @MainActor in perform(all[i].element, title: "Authorize", id: id, tappedAt: askedAt, stillAllowed: stillAllowed) }
+                        return
+                    case .needsPassword:
+                        print("1Password mode: Face ID pressed nothing: the prompt asks for the password.")
+                        return
+                    case .disabled: why = "Authorize is disabled"
+                    case .notFound: why = "no single Authorize button"
+                    }
+                } else {
+                    why = "the accessibility tree could not be read"
+                }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            print("1Password mode: Face ID pressed nothing: \(why).")
+        }
+    }
+
+    /// Every element of the prompt; nil when the tree could not be read whole.
+    private static func elements(in window: AXUIElement, until end: TimeInterval) -> [(element: AXUIElement, said: CatalogWindows.PromptElement)]? {
+        var pending = [window], next = 0
+        var all: [(element: AXUIElement, said: CatalogWindows.PromptElement)] = []
+        while next < pending.count {
+            guard next < maxElements, ProcessInfo.processInfo.systemUptime < end else { return nil }
+            let element = pending[next]; next += 1
+            AXUIElementSetMessagingTimeout(element, axTimeout)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &value) == .success,
+                  let role = value as? String else { return nil }
+            let isButton = role == (kAXButtonRole as String)
+            all.append((element, .init(role: role, title: isButton ? title(of: element) : "", enabled: !isButton || isEnabled(element))))
+            value = nil
+            switch AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) {
+            case .success: pending += value as? [AXUIElement] ?? []
+            case .noValue, .attributeUnsupported: break
+            default: return nil      // an unread branch could hold the password field
+            }
+        }
+        return all
+    }
+
     private static func application(_ pid: pid_t) -> AXUIElement {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, axTimeout)

@@ -932,7 +932,7 @@ extension StreamClient {
     }
 
     /// A 1Password notification's tap: connects to the paired Mac it names, which then shows its prompt.
-    /// It sends no input, and prefers the home row over the remote door.
+    /// Face ID then asks once, and passing it presses Authorize. It prefers the home row over the remote door.
     private func connectForApproval(_ url: URL) {
         TapLog.note("approval link opened; connected \(connected)")
         guard url.host?.lowercased() == "approve",
@@ -943,6 +943,7 @@ extension StreamClient {
             TapLog.note("approval link: no single paired Mac by that name")
             return
         }
+        approvalOpened(mac: mac.macID)
         // A link never ends a session: any app can open it.
         if connected { TapLog.note("approval link: already connected"); return }
         if remoteDial != nil || connection != nil, hostName == displayName(mac.macID) { TapLog.note("approval link: already dialing this Mac"); return }

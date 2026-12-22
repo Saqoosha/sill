@@ -2030,6 +2030,15 @@ package final class StreamCoordinator {
             recent.append(now)
             gestureArrivals[id] = recent
             queueGesture(gesture, from: deviceName(connection), id: id)
+        case .approvePrompt:
+            // Face ID passed on the device for the prompt it shows: Authorize is pressed for it.
+            guard !synthetic, let request = Wire.decode(ApprovePrompt.self, from: message.payload) else { return }
+            print("1Password mode: \(deviceName(connection)) passed Face ID for the prompt.")
+            let departures = promptDepartures
+            PromptPress.approve(request.window, askedAt: ProcessInfo.processInfo.systemUptime) { [weak self] in
+                guard let self, self.promptDepartures == departures else { return false }
+                return self.promptShown(request.window, to: sender)
+            }
         case .keyframeRequest:
             // A device's picture was interrupted (its display layer failed, or iOS stopped it while
             // Sill was away) and waits for a keyframe, which a still window never sends. The encoder
@@ -2452,7 +2461,7 @@ package final class StreamCoordinator {
             request = .nextDisplay
         case .launchApp:
             request = .launch
-        case .windowCommand:
+        case .windowCommand, .approvePrompt:
             request = .windowCommand
         case .fetchMenu:
             request = Wire.decode(FetchMenu.self, from: message.payload)?.id == nil ? .menuSubscription : .menuRequest
@@ -6107,10 +6116,16 @@ package final class StreamCoordinator {
         if case .pointer(let action, _, _) = event, action != .move { promptTap.forget(device) }
     }
 
+    /// Whether this prompt streams now to a device the Mac still serves. Face ID needs no arming delay on
+    /// top: the device names the prompt it showed.
+    private func promptShown(_ id: CGWindowID, to device: KeyStrokes.Device) -> Bool {
+        !shuttingDown && !lockReading.locked && promptSwitch == nil && active == .window(id)
+            && catalog.onePasswordPromptIDs.contains(id) && routes[device] != nil && !gone(device)
+    }
+
     /// Checked right before a found button is pressed: the same prompt still streams to a served device.
     private func promptPressAllowed(_ id: CGWindowID, by device: KeyStrokes.Device) -> Bool {
-        guard !shuttingDown, !lockReading.locked, promptSwitch == nil, active == .window(id),
-              let route = routes[device], !gone(device) else { return false }
+        guard promptShown(id, to: device), let route = routes[device] else { return false }
         return promptFollow.armed(now: CFAbsoluteTimeGetCurrent(), away: route.isAway)
     }
 
@@ -6329,6 +6344,7 @@ package final class StreamCoordinator {
         // (LockPolicy); unlocked, as it is, byte for byte. Which went last, for `lockChanged`.
         let reading = lockReading
         lockedListSent = reading.locked
+        if !reading.locked, case .window(let id) = active, catalog.onePasswordPromptIDs.contains(id) { list.approvalPrompt = id }
         return StreamMessage(kind: .windowList, timestamp: Date().timeIntervalSince1970, isKeyframe: false,
                              payload: Wire.encode(LockPolicy.list(list, reading: reading, offConsoleView: offConsoleView)))
     }

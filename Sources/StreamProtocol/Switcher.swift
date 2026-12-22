@@ -137,6 +137,10 @@ public struct WindowList: Codable {
     /// 2 and goes only to a host that says so.
     public var pencil: Int?
 
+    /// This fork's own: the 1Password prompt that streams, which a device may approve with Face ID
+    /// (kind 240, PromptApproval.swift). Left out while none streams and while the Mac is locked.
+    public var approvalPrompt: UInt32?
+
     public init(macName: String, windows: [WindowInfo], active: StreamSource, launchID: String? = nil,
                 hostVersion: String? = nil, protocol: Int? = nil, gestures: Int? = nil, clipboard: Int? = nil,
                 pencil: Int? = nil) {
