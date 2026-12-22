@@ -5,7 +5,9 @@ import Foundation
 /// list named (`WindowList.approvalPrompt`), which no upstream host sends.
 public struct ApprovePrompt: Codable, Equatable, Sendable {
     public var window: UInt32
-    public init(window: UInt32) { self.window = window }
+    /// The notification's one-time number, from its link: another app that opens Sill has none.
+    public var pass: String
+    public init(window: UInt32, pass: String) { self.window = window; self.pass = pass }
 }
 
 /// When Face ID may ask by itself: once per notification the person opened, for the Mac it named.
@@ -22,6 +24,15 @@ public struct ApprovalIntent: Equatable, Sendable {
     private var shownAt = 0.0
 
     public init() {}
+
+    /// Whether the picture on screen is the prompt's, not the source's before it: the prompt's shape, at 1x
+    /// to 3x. The window list can name the prompt before its first frame arrives. The height may be 20 %
+    /// off, because the prompt grows while it is open.
+    public static func pictureShows(prompt: (width: Double, height: Double), picture: (width: Double, height: Double)) -> Bool {
+        guard prompt.width > 0, prompt.height > 0 else { return false }
+        let scale = picture.width / prompt.width
+        return scale > 0.95 && scale < 3.05 && abs(picture.height / prompt.height / scale - 1) <= 0.2
+    }
 
     public var isWaiting: Bool { mac != nil }
 

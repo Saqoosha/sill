@@ -45,8 +45,18 @@ _ = i.ask(mac: "B", prompt: 3, front: true, now: 170)
 check(i.ask(mac: "B", prompt: 3, front: true, now: 171) == 3, "a later notification replaces the first")
 
 check(StreamMessageKind(rawValue: 240) == .approvePrompt, "kind 240")
-let sent = try! JSONEncoder().encode(ApprovePrompt(window: 7))
-check(String(decoding: sent, as: UTF8.self) == #"{"window":7}"#, "its payload")
+let sent = try! JSONEncoder().encode(ApprovePrompt(window: 7, pass: "9"))
+check(Set((try! JSONSerialization.jsonObject(with: sent) as! [String: Any]).keys) == ["window", "pass"], "its payload")
+
+func shows(_ w: Double, _ h: Double) -> Bool { ApprovalIntent.pictureShows(prompt: (400, 325), picture: (w, h)) }
+check(shows(400, 326) && shows(800, 650) && shows(1200, 975), "the prompt's own picture at 1x, 2x and 3x")
+check(!shows(3840, 2160) && !shows(1512, 982), "the Desktop still on screen is not the prompt")
+check(!shows(0, 0), "nor is no picture")
+check(!shows(4000, 3250), "nor a large picture of the same shape")
+check(!shows(400, 800) && !shows(800, 325), "nor another shape")
+check(!shows(200, 162), "nor one smaller than the prompt")
+check(ApprovalIntent.pictureShows(prompt: (400, 381), picture: (400, 326)), "a prompt that grew is still the prompt")
+check(!ApprovalIntent.pictureShows(prompt: (0, 0), picture: (400, 326)), "a prompt without a size is never shown")
 
 print("prompt-approval: \(cases) checks, \(failures) failed")
 if failures > 0 { exit(1) }
