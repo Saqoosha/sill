@@ -5,5 +5,6 @@
 - Any app can open the notification's link, so each notification has a one-time number (`ApprovalPass`). Sill sets it as the Darwin notification's state, `1p-approval-page.sh` adds it to the link as `pass`, and the Mac presses nothing without it. A link without it only connects.
 - Biometrics only, no passcode. A failure or a cancel presses nothing, and the prompt can still be tapped.
 - The Mac presses through Accessibility, only when that prompt still streams to that device, the Mac is unlocked, and the prompt has exactly one enabled button titled "Authorize" and no text field. A prompt that asks for the password is left to the person.
-- A locked 1Password on Mac Studio takes an Apple Watch or the password after Authorize (`current_policy: WatchOnly` in its log), so away from the Mac Face ID alone does not unlock it.
-- Untested: the press on a real prompt.
+- An Apple Watch near the Mac comes first, with 1Password unlocked too: for about 36 s the prompt has no Authorize button, then it grows a password field, and Face ID presses nothing in either state. When macOS finds no Watch (`Biometry not available: NotPaired` in 1Password's log), the prompt has Authorize alone. Airplane mode on the Watch did not get there; turning the Watch off in the Mac's Touch ID & Password settings did.
+- Pager's Worker and its app each check the link's form, so both had to accept `pass` (Pager `873f6cd5`). Until then the Worker answered 400 and no notification arrived; `1p-approval-page.sh` now sends the plain link after a 400.
+- Tested on a real `op` prompt on Mac Studio, 2026-12-22 20:01, without a Watch and through Tailscale: Face ID passed, Authorize was pressed 0.03 s later, and `op` succeeded 14 s after it asked.
