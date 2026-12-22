@@ -133,6 +133,24 @@ enum CatalogWindows {
         covers.contains { $0.alpha > 0 && $0.frame.contains(point) }
     }
 
+    /// What Accessibility says of one element of a prompt. Never a field's value.
+    struct PromptElement: Equatable {
+        let role: String
+        var title = ""
+        var enabled = true
+    }
+
+    enum Approval: Equatable { case press(Int), needsPassword, disabled, notFound }
+
+    /// The Authorize button to press after Face ID. A prompt with a text field wants the password, which
+    /// Face ID cannot give, so it is left to the person.
+    static func approval(_ elements: [PromptElement]) -> Approval {
+        if elements.contains(where: { $0.role == "AXTextField" }) { return .needsPassword }
+        let buttons = elements.indices.filter { elements[$0].role == "AXButton" && elements[$0].title == "Authorize" }
+        guard buttons.count == 1 else { return .notFound }
+        return elements[buttons[0]].enabled ? .press(buttons[0]) : .disabled
+    }
+
     /// Each device's tap on a covered prompt. Its down and up never reach the window above it, and
     /// it presses only the prompt it began on.
     struct PromptTap<Device: Equatable> {

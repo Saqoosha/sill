@@ -135,6 +135,7 @@ struct DisplayWake {
             case .pressMenuItem: return .menuItem
             case .gesture: return .gesture
             case .nextDisplay: return .nextDisplay
+            case .approvePrompt: return .input       // Face ID passed in place of the tap on Authorize
             default: return nil                          // a pick (6), the viewport (9), settings (17), …
             }
         }

@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Network
 import QuartzCore
 import UIKit
@@ -3451,6 +3452,7 @@ final class StreamClient: ObservableObject {
         resetPath()      // a new session: what an old one knew of its path is moot
         sessionListed = false
         sessionHost = nil
+        approvalPrompt = nil
         refusedListing = nil
         resetHomeMove()
         resetPointerFeed()   // the Mac has the pointer until this device's first input (Q6)
@@ -3695,6 +3697,7 @@ final class StreamClient: ObservableObject {
         lastMoveAttempt = nil
         sessionListed = false
         sessionHost = nil
+        approvalPrompt = nil
         refusedListing = nil
         resetHomeMove()
         // A saved Mac's tile shows its screen as the last session ended, kept only while tiles are on and
@@ -3849,6 +3852,55 @@ final class StreamClient: ObservableObject {
         choicesSent += 1
         desktopStepSentFrom = (hostDesktopDisplay, Date())
         sendAfterInput(.nextDisplay, Data())
+    }
+
+    // MARK: - 1Password approval with Face ID (this fork's own)
+
+    /// The 1Password prompt the Mac streams (`WindowList.approvalPrompt`). Main thread.
+    private var approvalPrompt: UInt32?
+    private var approvalIntent = ApprovalIntent()
+    private var approvalWatch: Task<Void, Never>?
+
+    /// A 1Password notification was opened for `mac`: Face ID asks once, when that Mac's prompt shows.
+    func approvalOpened(mac: String) {
+        // Only Sill 1P's Info.plist has the text, and iOS refuses Face ID without it.
+        guard Bundle.main.object(forInfoDictionaryKey: "NSFaceIDUsageDescription") != nil else { return }
+        approvalIntent.opened(mac: mac, now: ProcessInfo.processInfo.systemUptime)
+        approvalWatch?.cancel()
+        approvalWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.approvalIntent.isWaiting else { return }
+                let shown = self.connected && self.videoSize != .zero ? self.approvalPrompt : nil
+                let front = UIApplication.shared.applicationState == .active
+                if let prompt = self.approvalIntent.ask(mac: self.session?.macID, prompt: shown, front: front,
+                                                        now: ProcessInfo.processInfo.systemUptime) {
+                    await self.approve(prompt, mac: mac)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    /// Biometrics only: a passcode never approves, and any failure leaves the prompt to be tapped.
+    @MainActor private func approve(_ prompt: UInt32, mac: String) async {
+        let context = LAContext()
+        context.localizedFallbackTitle = ""
+        TapLog.note("Face ID asked for prompt \(prompt)")
+        do {
+            guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                                                   localizedReason: "Authorize the 1Password request on \(macName)") else { return }
+        } catch {
+            TapLog.note("Face ID did not pass: \((error as NSError).code)")
+            return
+        }
+        guard connected, session?.macID == mac, approvalPrompt == prompt else {
+            TapLog.note("Face ID passed, but the prompt is no longer shown")
+            return
+        }
+        noteAction()
+        sendAfterInput(.approvePrompt, Wire.encode(ApprovePrompt(window: prompt)))
+        TapLog.note("Face ID passed; approval sent")
     }
 
     /// The Desktop button as the Mac's stops have it now (DesktopDisplays.button): its label, its dots while
@@ -4476,6 +4528,7 @@ final class StreamClient: ObservableObject {
                 let previous = self.active
                 self.windows = list.windows
                 self.active = list.active
+                self.approvalPrompt = list.approvalPrompt
                 // Forget thumbnails for windows that are gone.
                 let live = Set(list.windows.map(\.id))
                 self.thumbnails = self.thumbnails.filter { live.contains($0.key) }
