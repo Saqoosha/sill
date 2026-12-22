@@ -35,7 +35,9 @@ enum TapLog {
 
     private static func append(_ line: String) {
         let files = FileManager.default
-        guard let folder = files.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        // Not Documents, which the Files app shows since 0.7.0 (SillDocuments).
+        guard let folder = files.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("Logs", isDirectory: true) else { return }
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent("tap.log")
         if let size = (try? files.attributesOfItem(atPath: url.path))?[.size] as? UInt64, size > maxBytes {
             let old = folder.appendingPathComponent("tap.1.log")
