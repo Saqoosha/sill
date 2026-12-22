@@ -2008,6 +2008,13 @@ package final class StreamCoordinator {
                 return
             }
             let event = PenTablet.pointerEvent(for: pen)
+            // A 1Password prompt guards itself from the pen as from a finger (kind 8 above).
+            if let event, promptHoldsInput(event, from: device) {
+                forgetPromptTap(event, from: device)
+                if injector.penStillGoes(pen) { deliver(pen: pen, in: .null, from: device) }
+                return
+            }
+            if let event, heldInput.isEmpty, CFAbsoluteTimeGetCurrent() >= holdUntil, promptTapTaken(event, in: rect, from: device) { return }
             if let event {
                 gestureChords.input(Self.gestureInput(event))
                 if !synthetic { raiseIfInteracting(event) }
@@ -3313,10 +3320,13 @@ package final class StreamCoordinator {
             }
         }
         let server = self.server
-        enc.onEncoded = { [weak self] data, isKey, parameterSets in
+        // The device's Face ID needs to know which prompt this picture is (PromptApproval.swift).
+        var shownPrompt: UInt32?
+        if case .window(let id) = source, picture != .placeholder, catalog.onePasswordPromptIDs.contains(id) { shownPrompt = id }
+        enc.onEncoded = { [weak self, shownPrompt] data, isKey, parameterSets in
             let now = Date().timeIntervalSince1970
             if let ps = parameterSets {
-                let sets = ps.encoded()
+                let sets = ps.encoded(showing: shownPrompt)
                 server.broadcast(StreamMessage(kind: .parameterSets, timestamp: now, isKeyframe: true, payload: sets), picture: picture)
                 // Every keyframe repeats them; a new frame size goes out with the first that differ.
                 let sentAt = CFAbsoluteTimeGetCurrent()
@@ -3470,7 +3480,15 @@ package final class StreamCoordinator {
                     else { Stats.shared.bump(gone(device) ? "in.revoked" : "in.locked") }
                     continue
                 }
-                if let event = PenTablet.pointerEvent(for: pen) { logClick(event, in: rect) }
+                if let event = PenTablet.pointerEvent(for: pen) {
+                    if promptHoldsInput(event, from: device, in: rect) {
+                        forgetPromptTap(event, from: device)
+                        if injector.penStillGoes(pen) { injector.pen(pen, in: .null, from: device) }
+                        continue
+                    }
+                    if promptTapTaken(event, in: rect, from: device) { continue }
+                    logClick(event, in: rect)
+                }
                 injector.pen(pen, in: rect, from: device)
             }
         }

@@ -4055,15 +4055,13 @@ final class StreamClient: ObservableObject {
     private var approvalPrompt: UInt32?
     private var approvalIntent = ApprovalIntent()
     private var approvalWatch: Task<Void, Never>?
-    /// A keyframe came since the last parameter sets, so the picture is of the size `videoSize` says.
+    /// The prompt the last parameter sets are for, and whether a keyframe of theirs came.
+    private var picturePrompt: UInt32?
     private var pictureCame = false
 
     /// The prompt, once its own picture is on screen.
     private var promptOnScreen: UInt32? {
-        guard connected, pictureCame, let id = approvalPrompt, active == .window(id),
-              let window = windows.first(where: { $0.id == id }),
-              ApprovalIntent.pictureShows(prompt: (Double(window.width), Double(window.height)),
-                                          picture: (videoSize.width, videoSize.height)) else { return nil }
+        guard connected, pictureCame, let id = approvalPrompt, picturePrompt == id, active == .window(id) else { return nil }
         return id
     }
 
@@ -4737,7 +4735,8 @@ final class StreamClient: ObservableObject {
                 lastParameterSetsData = data
                 recordingTap?.parameterSets(data, arrival: CACurrentMediaTime())
                 onParameterSets?(ps)
-                DispatchQueue.main.async { self.pictureCame = false }
+                let prompt = ParameterSets.prompt(in: data)
+                DispatchQueue.main.async { self.pictureCame = false; self.picturePrompt = prompt }
             }
         case .frame:
             // Every frame is a sample, stamped on arrival before the hand-off to the display layer:

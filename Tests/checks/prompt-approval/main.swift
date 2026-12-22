@@ -48,15 +48,18 @@ check(StreamMessageKind(rawValue: 240) == .approvePrompt, "kind 240")
 let sent = try! JSONEncoder().encode(ApprovePrompt(window: 7, pass: "9"))
 check(Set((try! JSONSerialization.jsonObject(with: sent) as! [String: Any]).keys) == ["window", "pass"], "its payload")
 
-func shows(_ w: Double, _ h: Double) -> Bool { ApprovalIntent.pictureShows(prompt: (400, 325), picture: (w, h)) }
-check(shows(400, 326) && shows(800, 650) && shows(1200, 975), "the prompt's own picture at 1x, 2x and 3x")
-check(!shows(3840, 2160) && !shows(1512, 982), "the Desktop still on screen is not the prompt")
-check(!shows(0, 0), "nor is no picture")
-check(!shows(4000, 3250), "nor a large picture of the same shape")
-check(!shows(400, 800) && !shows(800, 325), "nor another shape")
-check(!shows(200, 162), "nor one smaller than the prompt")
-check(ApprovalIntent.pictureShows(prompt: (400, 381), picture: (400, 326)), "a prompt that grew is still the prompt")
-check(!ApprovalIntent.pictureShows(prompt: (0, 0), picture: (400, 326)), "a prompt without a size is never shown")
+let sets = ParameterSets(nalUnitHeaderLength: 4, sets: [Data([1, 2, 3]), Data(), Data("1P".utf8) + Data([0, 0, 0, 7])])
+let marked = sets.encoded(showing: 0x0102_FF04)
+check(ParameterSets.prompt(in: marked) == 0x0102_FF04, "a picture names the prompt it shows")
+check(ParameterSets(encoded: marked)?.sets == sets.sets && ParameterSets(encoded: marked)?.nalUnitHeaderLength == 4,
+      "and an upstream reader takes its parameter sets as before")
+check(marked.starts(with: sets.encoded()) && marked.count == sets.encoded().count + 6, "the number comes after the sets")
+check(sets.encoded(showing: nil) == sets.encoded(), "any other picture's sets are upstream's, byte for byte")
+check(ParameterSets.prompt(in: sets.encoded()) == nil, "sets that end like a mark name no prompt")
+check(ParameterSets.prompt(in: marked.dropLast()) == nil && ParameterSets.prompt(in: marked + Data([0])) == nil, "nor does a tail of another length")
+check(ParameterSets.prompt(in: sets.encoded() + Data("2P".utf8) + Data([0, 0, 0, 7])) == nil, "nor one with another mark")
+check(ParameterSets.prompt(in: Data()) == nil && ParameterSets.prompt(in: Data([4, 9])) == nil, "nor sets that do not decode")
+check(ParameterSets.prompt(in: (Data([9]) + marked).dropFirst()) == 0x0102_FF04, "read from a slice too")
 
 print("prompt-approval: \(cases) checks, \(failures) failed")
 if failures > 0 { exit(1) }

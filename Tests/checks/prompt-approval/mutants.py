@@ -10,9 +10,10 @@ MUTANTS = [
     ("not in front", "let shown, front else", "let shown else"),
     ("a new prompt keeps the old wait", "if prompt != shown { prompt = shown; shownAt = now }", "if prompt == nil { shownAt = now }; prompt = shown"),
     ("never expires", "now - openedAt < Self.validFor", "true"),
-    ("any large picture", "scale < 3.05", "scale < 30"),
-    ("any small picture", "scale > 0.95", "scale > 0"),
-    ("any height", "<= 0.2", "<= 9"),
+    ("no number sent", "        guard let prompt else { return d }", "        guard let prompt, false else { return d }"),
+    ("a tail of any length", "tail.count == promptMark.count + 4, ", "tail.count >= 4, "),
+    ("any mark", ", tail.starts(with: promptMark) else", " else"),
+    ("sets' own end read as the number", "d.dropFirst(sets.encoded().count)", "d.suffix(6)"),
     ("a gap keeps the wait", "else { prompt = nil; return nil }", "else { return nil }"),
 ]
 caught = 0

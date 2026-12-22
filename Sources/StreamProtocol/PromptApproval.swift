@@ -25,15 +25,6 @@ public struct ApprovalIntent: Equatable, Sendable {
 
     public init() {}
 
-    /// Whether the picture on screen is the prompt's, not the source's before it: the prompt's shape, at 1x
-    /// to 3x. The window list can name the prompt before its first frame arrives. The height may be 20 %
-    /// off, because the prompt grows while it is open.
-    public static func pictureShows(prompt: (width: Double, height: Double), picture: (width: Double, height: Double)) -> Bool {
-        guard prompt.width > 0, prompt.height > 0 else { return false }
-        let scale = picture.width / prompt.width
-        return scale > 0.95 && scale < 3.05 && abs(picture.height / prompt.height / scale - 1) <= 0.2
-    }
-
     public var isWaiting: Bool { mac != nil }
 
     public mutating func opened(mac: String, now: Double) {
@@ -52,5 +43,28 @@ public struct ApprovalIntent: Equatable, Sendable {
         guard now - shownAt >= Self.settle else { return nil }
         self = ApprovalIntent()
         return shown
+    }
+}
+
+extension ParameterSets {
+    private static let promptMark = Data("1P".utf8)
+
+    /// The parameter sets of the picture that shows `prompt`, its window number after them. Every reader
+    /// ignores what follows the sets, so upstream's apps take them as before. The number travels with the
+    /// picture itself: the window list can name the next prompt while the last one is still on screen.
+    public func encoded(showing prompt: UInt32?) -> Data {
+        var d = encoded()
+        guard let prompt else { return d }
+        d.append(Self.promptMark)
+        withUnsafeBytes(of: prompt.bigEndian) { d.append(contentsOf: $0) }
+        return d
+    }
+
+    /// The prompt these parameter sets' picture shows, nil for any other picture.
+    public static func prompt(in d: Data) -> UInt32? {
+        guard let sets = ParameterSets(encoded: d) else { return nil }
+        let tail = d.dropFirst(sets.encoded().count)
+        guard tail.count == promptMark.count + 4, tail.starts(with: promptMark) else { return nil }
+        return tail.suffix(4).reduce(0) { $0 << 8 | UInt32($1) }
     }
 }
