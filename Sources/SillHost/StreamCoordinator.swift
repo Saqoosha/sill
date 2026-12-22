@@ -2014,7 +2014,7 @@ package final class StreamCoordinator {
                 if injector.penStillGoes(pen) { deliver(pen: pen, in: .null, from: device) }
                 return
             }
-            if let event, heldInput.isEmpty, CFAbsoluteTimeGetCurrent() >= holdUntil, promptTapTaken(event, in: rect, from: device) { return }
+            if let event, heldInput.isEmpty, CFAbsoluteTimeGetCurrent() >= holdUntil, promptTakesPen(pen, as: event, in: rect, from: device) { return }
             if let event {
                 gestureChords.input(Self.gestureInput(event))
                 if !synthetic { raiseIfInteracting(event) }
@@ -3486,7 +3486,7 @@ package final class StreamCoordinator {
                         if injector.penStillGoes(pen) { injector.pen(pen, in: .null, from: device) }
                         continue
                     }
-                    if promptTapTaken(event, in: rect, from: device) { continue }
+                    if promptTakesPen(pen, as: event, in: rect, from: device) { continue }
                     logClick(event, in: rect)
                 }
                 injector.pen(pen, in: rect, from: device)
@@ -6096,13 +6096,14 @@ package final class StreamCoordinator {
 
     /// A tap on a streamed prompt that another window covers: its button is pressed through
     /// Accessibility, and no click goes to the window on top.
-    private func promptTapTaken(_ event: InputEvent, in rect: CGRect, from device: KeyStrokes.Device) -> Bool {
+    /// `upGoes`: whether an up ends a press the Mac has down, by the pen's own button for a pen.
+    private func promptTapTaken(_ event: InputEvent, in rect: CGRect, from device: KeyStrokes.Device, upGoes: Bool? = nil) -> Bool {
         guard !synthetic, case .pointer(let action, _, _) = event else { return false }
         if lockReading.locked { forgetPromptTap(event, from: device); return false }
         guard let point = injectorProbePoint(event, in: rect) else { return false }
         var prompt: CGWindowID?
         if case .window(let id) = active, catalog.onePasswordPromptIDs.contains(id) || promptFollow.prompt == id { prompt = id }
-        let unmatchedUp = prompt != nil && heldInput.isEmpty && !injector.isUpOfSomethingDown(event)
+        let unmatchedUp = prompt != nil && heldInput.isEmpty && !(upGoes ?? injector.isUpOfSomethingDown(event))
         switch action {
         case .leftDown:
             guard let prompt else { promptTap.forget(device); return false }
@@ -6135,6 +6136,16 @@ package final class StreamCoordinator {
         case .move:
             return false
         }
+    }
+
+    /// The same for an Apple Pencil. A stroke iPadOS cancels presses nothing, and a tip the Mac has down
+    /// always comes up, even when the prompt takes its up.
+    private func promptTakesPen(_ pen: PenInput, as event: InputEvent, in rect: CGRect, from device: KeyStrokes.Device) -> Bool {
+        if pen.phase == PenInput.cancel { forgetPromptTap(event, from: device) }
+        let upGoes = injector.penStillGoes(pen)
+        guard promptTapTaken(event, in: rect, from: device, upGoes: upGoes) else { return false }
+        if upGoes { injector.pen(pen, in: .null, from: device) }
+        return true
     }
 
     private func forgetPromptTap(_ event: InputEvent, from device: KeyStrokes.Device) {
