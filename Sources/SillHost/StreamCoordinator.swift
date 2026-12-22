@@ -1326,6 +1326,10 @@ package final class StreamCoordinator {
         case .approvePrompt:
             // Face ID passed on the device for the prompt it shows: Authorize is pressed for it.
             guard !synthetic, let request = Wire.decode(ApprovePrompt.self, from: message.payload) else { return }
+            guard approvalPass.take(request.pass, for: request.window, now: ProcessInfo.processInfo.systemUptime) else {
+                print("1Password mode: \(deviceName(connection)) sent an approval that matches no notification; nothing pressed.")
+                return
+            }
             print("1Password mode: \(deviceName(connection)) passed Face ID for the prompt.")
             let departures = promptDepartures
             PromptPress.approve(request.window, askedAt: ProcessInfo.processInfo.systemUptime) { [weak self] in
@@ -2555,6 +2559,9 @@ package final class StreamCoordinator {
     private var promptDepartures = 0
     private var promptRestartAt: CFAbsoluteTime = 0
     private var promptNotifier = CatalogWindows.PromptNotifier()
+    private var approvalPass = CatalogWindows.ApprovalPass()
+    /// Kept registered, because the notification's state lasts only while someone holds its name.
+    private var promptNotifyToken: Int32?
     private var promptWatch: Task<Void, Never>?
     private var promptWatchActivity: NSObjectProtocol?
     private var promptFirstSeen: [CGWindowID: TimeInterval] = [:]
@@ -3711,7 +3718,19 @@ package final class StreamCoordinator {
         notePrompts(prompts)
         guard !shuttingDown, promptNotifier.shouldNotify(prompts: prompts, watching: catalog.clientCount > 0,
                                                          locked: lockReading.locked, now: now) else { return }
-        let status = notify_post("sh.saqoo.sill.1password-prompt")
+        let name = "sh.saqoo.sill.1password-prompt"
+        // The link's one-time number travels as the notification's state, which the LaunchAgent reads.
+        let pass = UInt64.random(in: 1...UInt64.max)
+        if promptNotifyToken == nil {
+            var token: Int32 = 0
+            if notify_register_check(name, &token) == 0 { promptNotifyToken = token }
+        }
+        if let token = promptNotifyToken, notify_set_state(token, pass) == 0 {
+            approvalPass.issue(String(pass), for: prompts, now: now)
+        } else {
+            print("1Password mode: the notification has no Face ID pass; the prompt needs a tap.")
+        }
+        let status = notify_post(name)
         print(status == 0 ? "1Password mode: notification posted." : "1Password mode: could not post the notification (\(status)).")
     }
 

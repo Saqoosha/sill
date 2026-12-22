@@ -3860,9 +3860,21 @@ final class StreamClient: ObservableObject {
     private var approvalPrompt: UInt32?
     private var approvalIntent = ApprovalIntent()
     private var approvalWatch: Task<Void, Never>?
+    /// A keyframe came since the last parameter sets, so the picture is of the size `videoSize` says.
+    private var pictureCame = false
 
-    /// A 1Password notification was opened for `mac`: Face ID asks once, when that Mac's prompt shows.
-    func approvalOpened(mac: String) {
+    /// The prompt, once its own picture is on screen.
+    private var promptOnScreen: UInt32? {
+        guard connected, pictureCame, let id = approvalPrompt, active == .window(id),
+              let window = windows.first(where: { $0.id == id }),
+              ApprovalIntent.pictureShows(prompt: (Double(window.width), Double(window.height)),
+                                          picture: (videoSize.width, videoSize.height)) else { return nil }
+        return id
+    }
+
+    /// A 1Password notification was opened for `mac`: Face ID asks once, when that Mac's prompt shows. `pass`
+    /// is the link's one-time number, which the Mac checks.
+    func approvalOpened(mac: String, pass: String) {
         // Only Sill 1P's Info.plist has the text, and iOS refuses Face ID without it.
         guard Bundle.main.object(forInfoDictionaryKey: "NSFaceIDUsageDescription") != nil else { return }
         approvalIntent.opened(mac: mac, now: ProcessInfo.processInfo.systemUptime)
@@ -3870,11 +3882,10 @@ final class StreamClient: ObservableObject {
         approvalWatch = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self, self.approvalIntent.isWaiting else { return }
-                let shown = self.connected && self.videoSize != .zero ? self.approvalPrompt : nil
                 let front = UIApplication.shared.applicationState == .active
-                if let prompt = self.approvalIntent.ask(mac: self.session?.macID, prompt: shown, front: front,
+                if let prompt = self.approvalIntent.ask(mac: self.session?.macID, prompt: self.promptOnScreen, front: front,
                                                         now: ProcessInfo.processInfo.systemUptime) {
-                    await self.approve(prompt, mac: mac)
+                    await self.approve(prompt, mac: mac, pass: pass)
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(100))
@@ -3883,7 +3894,7 @@ final class StreamClient: ObservableObject {
     }
 
     /// Biometrics only: a passcode never approves, and any failure leaves the prompt to be tapped.
-    @MainActor private func approve(_ prompt: UInt32, mac: String) async {
+    @MainActor private func approve(_ prompt: UInt32, mac: String, pass: String) async {
         let context = LAContext()
         context.localizedFallbackTitle = ""
         TapLog.note("Face ID asked for prompt \(prompt)")
@@ -3894,12 +3905,12 @@ final class StreamClient: ObservableObject {
             TapLog.note("Face ID did not pass: \((error as NSError).code)")
             return
         }
-        guard connected, session?.macID == mac, approvalPrompt == prompt else {
+        guard session?.macID == mac, promptOnScreen == prompt else {
             TapLog.note("Face ID passed, but the prompt is no longer shown")
             return
         }
         noteAction()
-        sendAfterInput(.approvePrompt, Wire.encode(ApprovePrompt(window: prompt)))
+        sendAfterInput(.approvePrompt, Wire.encode(ApprovePrompt(window: prompt, pass: pass)))
         TapLog.note("Face ID passed; approval sent")
     }
 
@@ -4429,6 +4440,7 @@ final class StreamClient: ObservableObject {
             if let ps = ParameterSets(encoded: data) {
                 lastParameterSets = ps
                 onParameterSets?(ps)
+                DispatchQueue.main.async { self.pictureCame = false }
             }
         case .frame:
             // Every frame is a sample, stamped on arrival before the hand-off to the display layer:
@@ -4452,6 +4464,7 @@ final class StreamClient: ObservableObject {
             }
             frameForSound(header)
             onFrame?(data, header.isKeyframe)
+            if header.isKeyframe { DispatchQueue.main.async { self.pictureCame = true } }
         case .windowList:
             guard let list = Wire.decode(WindowList.self, from: data) else { return }
             let from = connection

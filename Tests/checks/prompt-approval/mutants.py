@@ -10,6 +10,9 @@ MUTANTS = [
     ("not in front", "let shown, front else", "let shown else"),
     ("a new prompt keeps the old wait", "if prompt != shown { prompt = shown; shownAt = now }", "if prompt == nil { shownAt = now }; prompt = shown"),
     ("never expires", "now - openedAt < Self.validFor", "true"),
+    ("any large picture", "scale < 3.05", "scale < 30"),
+    ("any small picture", "scale > 0.95", "scale > 0"),
+    ("any height", "<= 0.2", "<= 9"),
     ("a gap keeps the wait", "else { prompt = nil; return nil }", "else { return nil }"),
 ]
 caught = 0

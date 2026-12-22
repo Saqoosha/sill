@@ -151,6 +151,28 @@ enum CatalogWindows {
         return elements[buttons[0]].enabled ? .press(buttons[0]) : .disabled
     }
 
+    /// The one-time number a notification's link carries, for the prompts open when it was sent. Any app on
+    /// the device can open such a link, and only the notification's own has the number.
+    struct ApprovalPass: Equatable {
+        static let validFor = 90.0
+        private var pass: String?
+        private var prompts: Set<UInt32> = []
+        private var at = 0.0
+
+        mutating func issue(_ pass: String, for prompts: [UInt32], now: Double) {
+            self.pass = pass
+            self.prompts = Set(prompts)
+            at = now
+        }
+
+        /// Whether this number approves this prompt. The right one is used up; a wrong one changes nothing.
+        mutating func take(_ given: String, for prompt: UInt32, now: Double) -> Bool {
+            guard let pass, given == pass, prompts.contains(prompt), now >= at, now - at < Self.validFor else { return false }
+            self = ApprovalPass()
+            return true
+        }
+    }
+
     /// Each device's tap on a covered prompt. Its down and up never reach the window above it, and
     /// it presses only the prompt it began on.
     struct PromptTap<Device: Equatable> {

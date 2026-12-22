@@ -914,7 +914,8 @@ extension StreamClient {
             TapLog.note("approval link: no single paired Mac by that name")
             return
         }
-        approvalOpened(mac: mac.macID)
+        if let pass = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "pass" })?.value,
+           !pass.isEmpty { approvalOpened(mac: mac.macID, pass: pass) }
         // A link never ends a session: any app can open it.
         if connected { TapLog.note("approval link: already connected"); return }
         if remoteDial != nil || connection != nil, hostName == displayName(mac.macID) { TapLog.note("approval link: already dialing this Mac"); return }
