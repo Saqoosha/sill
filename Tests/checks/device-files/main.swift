@@ -56,6 +56,11 @@ func input(_ n: Int) -> Data {
     return StreamMessage(kind: .input, timestamp: 0, isKeyframe: false, payload: p).serialized()
 }
 
+/// How long the stand-in Mac holds each part where a check acts on a transfer under way (`Mac.partDelay`): a fast
+/// Mac takes 30 MB over loopback before the device's next snapshot says that any of it went. So it lasts over a second. Back
+/// to 0 once the check has acted, where the transfer then goes on to its end.
+let underWay: useconds_t = 3_000
+
 /// The stand-in Mac: a listener on loopback, each connection read as StreamServer reads it, files to a real FileHub.
 final class Mac {
     let listener: NWListener
@@ -80,6 +85,9 @@ final class Mac {
     /// The device's picks the hub passed on (onPick): its connection and its transfer.
     private var pickList: [(ObjectIdentifier, UInt32)] = []
     var picks: [(ObjectIdentifier, UInt32)] { lock.lock(); defer { lock.unlock() }; return pickList }
+    /// The picks whose panel the hub closed (onPickClosed).
+    private var closedCount = 0
+    var picksClosed: Int { lock.lock(); defer { lock.unlock() }; return closedCount }
     /// The Mac's parts handed to a connection.
     private(set) var partsSent = 0
 
@@ -105,6 +113,10 @@ final class Mac {
         hub.onPick = { [weak self] id, transfer in
             guard let self else { return }
             self.lock.lock(); self.pickList.append((id, transfer)); self.lock.unlock()
+        }
+        hub.onPickClosed = { [weak self] _, _ in
+            guard let self else { return }
+            self.lock.lock(); self.closedCount += 1; self.lock.unlock()
         }
         let ready = DispatchSemaphore(value: 0)
         listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
@@ -186,12 +198,13 @@ final class Device {
         files.update(DeviceFiles.Context(askBefore: askBefore, mac: "Mac mini"))
         files.onSnapshot = { [weak self] s in self?.record(s) }
         files.onIncoming = { [weak self] s in self?.recordIn(s) }
-        connection = dial(mac)
-        link.connection = connection
+        connection = dial(mac, session: true)
         _ = waitFor(5) { mac.connections.count >= 1 }
     }
 
-    func dial(_ mac: Mac) -> NWConnection {
+    /// `session`: the link's connection before its reader starts, which reads no other (`reads`): set after, a busy
+    /// Mac could start the reader first, and the Mac's answers went unheard.
+    func dial(_ mac: Mac, session: Bool = false) -> NWConnection {
         let c = NWConnection(host: "127.0.0.1", port: mac.port, using: .tcp)
         let reader = MessageReader(connection: c, stillReads: { [weak self] in self?.link.reads(c) ?? false }, onBytes: { _ in },
                                    onMessage: { [weak self] h, p in
@@ -204,6 +217,7 @@ final class Device {
         c.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
         c.start(queue: queue)
         _ = ready.wait(timeout: .now() + 5)
+        if session { link.connection = c }
         queue.async { reader.start() }
         return c
     }
@@ -352,6 +366,7 @@ do {
 
 do {
     let mac = Mac("cancel")
+    mac.partDelay = underWay
     let dev = Device(mac)
     let src = scratch.appendingPathComponent("src-cancel")
     let big = make(src, "big.bin", 40_000_000)
@@ -396,6 +411,7 @@ do {
 
 do {
     let mac = Mac("hold")
+    mac.partDelay = underWay
     let dev = Device(mac)
     let src = scratch.appendingPathComponent("src-hold")
     let big = make(src, "big.bin", 30_000_000)
@@ -412,6 +428,7 @@ do {
     check(mac.count(.input) == 0, "the inputs wait for the hold")
     check(dev.link.pendingBytes[.files] == 0, "nothing of the file handed while held")
     let released = now()
+    mac.partDelay = 0
     _ = dev.link.unhold(dev.connection)
     let end = dev.end(60)
     if case .done? = end?.phase {} else { check(false, "the transfer finishes after the hold: \(String(describing: end?.phase))") }
@@ -419,10 +436,12 @@ do {
     let after = mac.messages.filter { $0.at >= released }
     check(after.prefix(5).allSatisfy { $0.kind == .input }, "after the hold the inputs first, then the file: \(after.prefix(6).map { $0.kind.rawValue })")
     // A hold with nothing else sent: no completion calls the file back, so the clock's look resumes it.
+    mac.partDelay = underWay
     dev.send([DeviceFiles.Source(url: big, name: "again.bin")])
     check(waitFor(20) { dev.snapshots.count > 0 && dev.last?.names == ["again.bin"] && (dev.last?.acked ?? 0) >= 1_000_000 }, "the next under way")
     _ = dev.link.hold(dev.connection)
     usleep(500_000)
+    mac.partDelay = 0
     _ = dev.link.unhold(dev.connection)
     let again = dev.end(20)
     if case .done? = again?.phase {} else { check(false, "it resumes by itself after a quiet hold: \(String(describing: again?.phase))") }
@@ -463,6 +482,7 @@ do {
 
 do {
     let mac = Mac("lost")
+    mac.partDelay = underWay
     let dev = Device(mac)
     let src = scratch.appendingPathComponent("src-lost")
     let big = make(src, "big.bin", 30_000_000)
@@ -485,6 +505,7 @@ do {
 
 do {
     let mac = Mac("fence")
+    mac.partDelay = underWay
     let dev = Device(mac)
     let src = scratch.appendingPathComponent("src-fence")
     let big = make(src, "big.bin", 30_000_000)
@@ -513,6 +534,7 @@ do {
 
 do {
     let mac = Mac("unreadable")
+    mac.partDelay = underWay
     let dev = Device(mac)
     let src = scratch.appendingPathComponent("src-unreadable")
     let folder = src.appendingPathComponent("Holiday", isDirectory: true)
@@ -543,6 +565,7 @@ do {
     // Ten bytes short of its size: every part reads whole but the last, which comes up short. A short part
     // sent anyway would end at the Mac (`damaged`, by the Mac) instead of here.
     let h = try! FileHandle(forWritingTo: shrink); try! h.truncate(atOffset: 30_000_000 - 10); try! h.close()
+    mac.partDelay = 0
     let s = dev.end(20)
     check(stopped(s).map { $0.reason == "cantRead" && $0.name == "shrink.bin" && !$0.byPeer } == true,
           "a file that shrank: cantRead here, never a short part sent: \(String(describing: s?.phase))")
@@ -692,6 +715,8 @@ do {
     check(waitFor(10) { mac.picks.count == 3 }, "a third pick")
     dev.files.cancelIncoming()
     check(waitFor(10) { dev.lastIn.map { if case .stopped = $0.phase { return true }; return false } == true }, "the device stopped asking")
+    // An answer that crosses the device's word is an offer it asks its person about: this one comes after it.
+    check(waitFor(10) { mac.picksClosed == 1 }, "the Mac heard it and closed its panel")
     let late = dev.incoming.count
     mac.hub.pickEnded(mac.connections[0], transfer: mac.picks[2].1, urls: chosen)
     usleep(500_000)
